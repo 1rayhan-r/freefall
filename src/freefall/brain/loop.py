@@ -1952,8 +1952,9 @@ class Brain:
                         "Resend that command, and keep replies shorter."
                     )
                 else:
+                    truncated = getattr(getattr(self.provider, "timing", None), "truncated", False)
                     handle(parser.flush(), self.clock.now(), line_start)
-                    if not rejected and n_cmds > 0:
+                    if not truncated and not rejected and n_cmds > 0:
                         self._held_complete = True
             queue.put_nowait(None)
             await disp_task
@@ -2028,10 +2029,10 @@ class Brain:
         if (
             "done" in verbs
             and bool(verbs & {"answer", "el_answer", "say"})
-            and verbs <= {"answer", "el_answer", "say", "done", "note", "task"}
+            and verbs <= {"answer", "el_answer", "say", "done"}
         ):
             return True
-        return "say" in verbs and verbs <= {"say", "note", "task"}
+        return verbs == {"say"}
 
     def _repeats(self, cmd: Command) -> bool:
         """Record an action line; True when it should not run: the last two

@@ -31,10 +31,12 @@ class SignallingProvider(Provider):
         scripts: list[str],
         turn2_done: asyncio.Event | None = None,
         hold_turn2: asyncio.Event | None = None,
+        turn2_truncated: bool = False,
     ):
         self._scripts = list(scripts)
         self._turn2_done = turn2_done
         self._hold_turn2 = hold_turn2
+        self._turn2_truncated = turn2_truncated
         self.calls: list[dict] = []
         self.timing = StreamTiming()
 
@@ -48,6 +50,8 @@ class SignallingProvider(Provider):
                 await self._hold_turn2.wait()
             yield line
             await asyncio.sleep(0)
+        if turn_idx == 1 and self._turn2_truncated:
+            self.timing.truncated = True
         if turn_idx == 1 and self._turn2_done is not None:
             self._turn2_done.set()
 
@@ -82,6 +86,7 @@ def _run_case(
     *,
     wait_for_stream_end: bool = True,
     stop_before_release: bool = False,
+    turn2_truncated: bool = False,
 ):
     clock = SessionClock()
     ring = FrameRing()
@@ -98,6 +103,7 @@ def _run_case(
         ["scroll 30 20 0 32\n", turn2_script],
         turn2_done=turn2_done,
         hold_turn2=hold_turn2,
+        turn2_truncated=turn2_truncated,
     )
 
     def _trigger_stop():
@@ -203,6 +209,43 @@ def test_early_done_does_not_deliver_held_answer_after_stop():
         0.80,
         stop_before_release=True,
     )
+    assert brain.said == []
+    assert [t.command for t in result.timings] == ["scroll 30 20 0 32"]
+    assert len(_scrolls(backend)) == 1
+
+
+@pytest.mark.parametrize(
+    "turn2_script",
+    [
+        'task add "follow-up"\nanswer "Two entries"\ndone "Checked the list"\n',
+        'task add "follow-up"\nsay "Which list?"\n',
+        'note "remember this"\nanswer "Two entries"\ndone "Checked the list"\n',
+    ],
+)
+def test_early_done_blocks_held_task_and_note_commands(turn2_script):
+    result, brain, backend, _ = _run_case(turn2_script, 0.80)
+    assert result.status == "done"
+    assert result.verified_p == 0.80
+    assert result.turns == 1
+    assert brain.said == []
+    assert [t.title for t in brain.tasks.list()] == ["How many entries?"]
+    assert brain.tasks.notes() == []
+    assert [t.command for t in result.timings] == ["scroll 30 20 0 32"]
+    assert len(_scrolls(backend)) == 1
+
+
+@pytest.mark.parametrize(
+    "turn2_script",
+    [
+        'say "Which list?"\n',
+        'answer "Two entries"\ndone "Checked the list"\n',
+    ],
+)
+def test_early_done_cancels_reply_truncated_right_after_newline(turn2_script):
+    result, brain, backend, _ = _run_case(turn2_script, 0.80, turn2_truncated=True)
+    assert result.status == "done"
+    assert result.verified_p == 0.80
+    assert result.turns == 1
     assert brain.said == []
     assert [t.command for t in result.timings] == ["scroll 30 20 0 32"]
     assert len(_scrolls(backend)) == 1
