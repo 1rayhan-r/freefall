@@ -131,8 +131,13 @@ def _run_case(
         ),
         printer=lambda msg: None,
     )
-    result = asyncio.run(brain.run("How many entries?"))
-    return result, brain, backend, decider
+    try:
+        result = asyncio.run(brain.run("How many entries?"))
+        task_titles = [t.title for t in brain.tasks.list()]
+        task_notes = brain.tasks.notes()
+    finally:
+        brain.tasks.close()
+    return result, brain, backend, decider, task_titles, task_notes
 
 
 def _scrolls(backend: DryRunBackend) -> list:
@@ -141,7 +146,7 @@ def _scrolls(backend: DryRunBackend) -> list:
 
 @pytest.mark.parametrize("score", [0.79, 0.80, 1.00])
 def test_early_done_preserves_parsed_answer_and_done(score):
-    result, brain, backend, decider = _run_case('answer "Two entries"\ndone "Checked the list"\n', score)
+    result, brain, backend, decider, _, _ = _run_case('answer "Two entries"\ndone "Checked the list"\n', score)
     assert result.status == "done"
     assert result.summary == "Checked the list"
     assert result.verified_p == score
@@ -158,7 +163,7 @@ def test_early_done_preserves_parsed_answer_and_done(score):
 
 @pytest.mark.parametrize("score", [0.79, 0.80, 1.00])
 def test_early_done_preserves_parsed_clarification_question(score):
-    result, brain, backend, _ = _run_case('say "Which list?"\n', score)
+    result, brain, backend, *_ = _run_case('say "Which list?"\n', score)
     assert result.status == "asked"
     assert result.summary == "Which list?"
     assert result.verified_p is None
@@ -180,7 +185,7 @@ def test_early_done_preserves_parsed_clarification_question(score):
     ],
 )
 def test_early_done_still_blocks_second_action_and_mixed_replies(score, turn2_script):
-    result, brain, backend, _ = _run_case(turn2_script, score)
+    result, brain, backend, *_ = _run_case(turn2_script, score)
     assert result.status == "done"
     assert result.verified_p == score
     assert result.turns == 1
@@ -190,7 +195,7 @@ def test_early_done_still_blocks_second_action_and_mixed_replies(score, turn2_sc
 
 
 def test_early_done_cancels_unfinished_answer_stream():
-    result, brain, backend, _ = _run_case(
+    result, brain, backend, *_ = _run_case(
         'answer "Two entries"\ndone "Checked the list"\n',
         0.80,
         wait_for_stream_end=False,
@@ -204,7 +209,7 @@ def test_early_done_cancels_unfinished_answer_stream():
 
 
 def test_early_done_does_not_deliver_held_answer_after_stop():
-    result, brain, backend, _ = _run_case(
+    result, brain, backend, *_ = _run_case(
         'answer "Two entries"\ndone "Checked the list"\n',
         0.80,
         stop_before_release=True,
@@ -223,13 +228,13 @@ def test_early_done_does_not_deliver_held_answer_after_stop():
     ],
 )
 def test_early_done_blocks_held_task_and_note_commands(turn2_script):
-    result, brain, backend, _ = _run_case(turn2_script, 0.80)
+    result, brain, backend, _, task_titles, task_notes = _run_case(turn2_script, 0.80)
     assert result.status == "done"
     assert result.verified_p == 0.80
     assert result.turns == 1
     assert brain.said == []
-    assert [t.title for t in brain.tasks.list()] == ["How many entries?"]
-    assert brain.tasks.notes() == []
+    assert task_titles == ["How many entries?"]
+    assert task_notes == []
     assert [t.command for t in result.timings] == ["scroll 30 20 0 32"]
     assert len(_scrolls(backend)) == 1
 
@@ -242,7 +247,7 @@ def test_early_done_blocks_held_task_and_note_commands(turn2_script):
     ],
 )
 def test_early_done_cancels_reply_truncated_right_after_newline(turn2_script):
-    result, brain, backend, _ = _run_case(turn2_script, 0.80, turn2_truncated=True)
+    result, brain, backend, *_ = _run_case(turn2_script, 0.80, turn2_truncated=True)
     assert result.status == "done"
     assert result.verified_p == 0.80
     assert result.turns == 1
